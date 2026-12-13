@@ -24,6 +24,8 @@
 
 Adafruit_SSD1306 display(I2C_OLED_SCREEN_WIDTH, I2C_OLED_SCREEN_HEIGHT, &Wire, -1);
 
+void voices_defaults();     // used by kit_load() before it is defined
+
 // ---------------------------------------------------------------- settings ---
 #define SETTINGS_MAGIC 0xA7
 #define NUM_KITS       8
@@ -55,6 +57,13 @@ void kit_save(uint8_t k){
 }
 
 void kit_load(uint8_t k){
+  // a kit that was never saved reads back as 0xFF: hand out the starting kit
+  // instead of four empty voices
+  if (EEPROM.read(KIT_ADDR(k)) >= ALG_COUNT){
+    voices_defaults();
+    for (uint8_t i = 0; i < NUM_VOICES; i++) voice_update(i);
+    return;
+  }
   for (uint8_t i = 0; i < NUM_VOICES; i++){
     int a = KIT_ADDR(k) + i * KIT_VOICE_BYTES;
     Voice &v = voice[i];
@@ -63,10 +72,13 @@ void kit_load(uint8_t k){
     v.p_decay = ((uint16_t)EEPROM.read(a + 3) << 8) | EEPROM.read(a + 4);
     v.p_tone  = ((uint16_t)EEPROM.read(a + 5) << 8) | EEPROM.read(a + 6);
     v.p_level = ((uint16_t)EEPROM.read(a + 7) << 8) | EEPROM.read(a + 8);
-    if (v.alg >= ALG_COUNT) v.alg = ALG_BD;
-    if (v.p_level > 1023) v.p_level = 1023;
-    voice_update(i);
+    if (v.alg     >= ALG_COUNT) v.alg     = ALG_BD;
+    if (v.p_tune  >  1023)     v.p_tune  = 1023;
+    if (v.p_decay >  1023)     v.p_decay = 1023;
+    if (v.p_tone  >  1023)     v.p_tone  = 1023;
+    if (v.p_level >  1023)     v.p_level = 1023;
   }
+  for (uint8_t i = 0; i < NUM_VOICES; i++) voice_update(i);
 }
 
 // ------------------------------------------------------------------- inputs --
@@ -155,19 +167,70 @@ void ui_next_field(){
 }
 
 // ------------------------------------------------------------------ display --
-void draw_row(uint8_t i, uint8_t y){
+// The front panel cutout covers the bottom of the OLED, so everything is drawn
+// above row 55: header, four voice rows, then two parameter rows.
+#define ROW_Y(i)   (7 + (i) * 8)         // 7, 15, 23, 31
+#define PARAM_Y1   39
+#define PARAM_Y2   47
+#define FIELD_W    60
+
+static void fmt_note(char *out, size_t n, uint32_t hz){
+  static const char *NM[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+  if (hz < 16){ snprintf(out, n, "---"); return; }
+  int32_t semi = (int32_t)(12.0f * log2f((float)hz / 16.3516f) + 0.5f);
+  int32_t oct  = semi / 12;
+  if (oct < 0) oct = 0;
+  snprintf(out, n, "%s%ld", NM[semi % 12], (long)oct);
+}
+
+static void fmt_decay(char *out, size_t n, uint16_t ms){
+  if (ms >= 1000) snprintf(out, n, "%.2fs", (double)ms / 1000.0);
+  else            snprintf(out, n, "%ums", (unsigned)ms);
+}
+
+static void fmt_level(char *out, size_t n, uint16_t p){
+  if (p < 4){ snprintf(out, n, "OFF"); return; }
+  snprintf(out, n, "%.1fdB", 20.0f * log10f((float)p / 1023.0f));
+}
+
+// the tone control means something different in every algorithm, so name it
+static void fmt_tone(char *out, size_t n, Voice &v){
+  switch (v.alg){
+    case ALG_BD:
+    case ALG_TOM: {
+      uint32_t r = v.inc[0] ? (uint32_t)(((uint64_t)v.inc_start * 100u) / v.inc[0]) : 100u;
+      snprintf(out, n, "%u.%ux", (unsigned)(r / 100), (unsigned)((r % 100) / 10));
+      break;
+    }
+    case ALG_SD:
+    case ALG_CLAP:
+    case ALG_RIM:
+      snprintf(out, n, "nz%u%%", (unsigned)((v.mix * 100u) / 255u));
+      break;
+    case ALG_FM: {
+      uint32_t i = v.inc[0] ? (uint32_t)(((uint64_t)v.fm_depth * 10u) / v.inc[0]) : 0u;
+      snprintf(out, n, "fm%u.%u", (unsigned)(i / 10), (unsigned)(i % 10));
+      break;
+    }
+    default:
+      snprintf(out, n, "mt%u%%", (unsigned)((v.p_tone * 100u) / 1023u));
+      break;
+  }
+}
+
+void draw_row(uint8_t i){
+  uint8_t y = ROW_Y(i);
   Voice &v = voice[i];
   bool sel = (!ui_kit_mode && i == ui_voice);
   if (sel) display.fillRect(0, y, 128, 8, SSD1306_WHITE);
   display.setTextColor(sel ? SSD1306_BLACK : SSD1306_WHITE, sel ? SSD1306_WHITE : SSD1306_BLACK);
   display.setCursor(0, y);
-  char line[20];
+  char line[22];
   snprintf(line, sizeof(line), "%u %-4s", (unsigned)(i + 1), ALG_NAME[v.alg]);
   display.print(line);
   uint8_t bar = (uint8_t)((uint32_t)v.p_level * 11 / 1024);
   display.setCursor(46, y);
   for (uint8_t b = 0; b < 11; b++) display.print(b < bar ? '#' : '.');
-  // the algorithm field highlights the name in the selected row
   if (sel && ui_field == FIELD_ALG){
     display.fillRect(10, y, 30, 8, SSD1306_WHITE);
     display.setTextColor(SSD1306_BLACK, SSD1306_WHITE);
@@ -177,36 +240,46 @@ void draw_row(uint8_t i, uint8_t y){
   }
 }
 
+void draw_field(uint8_t field, uint8_t x, uint8_t y, const char *value){
+  bool act = (!ui_kit_mode && field == ui_field);
+  if (act) display.fillRect(x, y, FIELD_W, 8, SSD1306_WHITE);
+  display.setTextColor(act ? SSD1306_BLACK : SSD1306_WHITE, act ? SSD1306_WHITE : SSD1306_BLACK);
+  display.setCursor(x, y);
+  display.print(value);
+}
+
 void draw_ui(){
   display.clearDisplay();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE, SSD1306_BLACK);
 
   display.setCursor(0, 0);
-  display.print(ui_kit_mode ? "KIT  SELECT" : "EDIT");
-  display.setCursor(84, 0);
-  char head[16];
+  display.print(ui_kit_mode ? "KIT SELECT" : "EDIT");
+  display.setCursor(92, 0);
+  char head[14];
   snprintf(head, sizeof(head), "KIT %u", (unsigned)(ui_kit + 1));
   display.print(head);
 
-  for (uint8_t i = 0; i < NUM_VOICES; i++) draw_row(i, (uint8_t)(8 + i * 8));
+  for (uint8_t i = 0; i < NUM_VOICES; i++) draw_row(i);
 
-  // the four parameters of the selected voice, two per line, the active one inverted
   Voice &v = voice[ui_voice];
-  static const uint8_t FX[4] = { 0, 64, 0, 64 };
-  static const uint8_t FY[4] = { 48, 48, 56, 56 };
-  static const char *NM[4]   = { "TUN", "DEC", "TON", "LEV" };
-  uint16_t val[4] = { v.p_tune, v.p_decay, v.p_tone, v.p_level };
-  for (uint8_t k = 0; k < 4; k++){
-    uint8_t field = (uint8_t)(k + FIELD_TUNE);
-    bool act = (!ui_kit_mode && field == ui_field);
-    if (act) display.fillRect(FX[k], FY[k], 42, 8, SSD1306_WHITE);
-    display.setTextColor(act ? SSD1306_BLACK : SSD1306_WHITE, act ? SSD1306_WHITE : SSD1306_BLACK);
-    display.setCursor(FX[k], FY[k]);
-    char b[12];
-    snprintf(b, sizeof(b), "%s %4u", NM[k], (unsigned)val[k]);
-    display.print(b);
-  }
+  char val[16], line[16];
+  fmt_note(val, sizeof(val), v.base_hz);
+  snprintf(line, sizeof(line), "TUN %s", val);
+  draw_field(FIELD_TUNE, 0, PARAM_Y1, line);
+
+  fmt_decay(val, sizeof(val), v.decay_ms);
+  snprintf(line, sizeof(line), "DEC %s", val);
+  draw_field(FIELD_DECAY, 64, PARAM_Y1, line);
+
+  fmt_tone(val, sizeof(val), v);
+  snprintf(line, sizeof(line), "TON %s", val);
+  draw_field(FIELD_TONE, 0, PARAM_Y2, line);
+
+  fmt_level(val, sizeof(val), v.p_level);
+  snprintf(line, sizeof(line), "LEV %s", val);
+  draw_field(FIELD_LEVEL, 64, PARAM_Y2, line);
+
   display.display();
 }
 
@@ -221,13 +294,17 @@ void voices_defaults(){
 
 void settings_load(){
   voices_defaults();
-  if (EEPROM.read(MAGIC_ADDR) == SETTINGS_MAGIC){
+  if (EEPROM.read(MAGIC_ADDR) != SETTINGS_MAGIC){
+    // first run: seed every kit from the starting kit so none of them is empty
+    for (uint8_t i = 0; i < NUM_VOICES; i++) voice_update(i);
+    for (uint8_t k = 0; k < NUM_KITS; k++) kit_save(k);
+    EEPROM.write(LASTKIT_ADDR, 0);
+    EEPROM.commit();
+    ui_kit = 0;
+  } else {
     uint8_t last = EEPROM.read(LASTKIT_ADDR);
     ui_kit = (last < NUM_KITS) ? last : 0;
     kit_load(ui_kit);
-  } else {
-    ui_kit = 0;
-    for (uint8_t i = 0; i < NUM_VOICES; i++) voice_update(i);
   }
 }
 

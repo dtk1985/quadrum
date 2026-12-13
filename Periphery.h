@@ -34,8 +34,10 @@
 #define I2C_OLED_SCREEN_WIDTH   128
 #define I2C_OLED_SCREEN_HEIGHT  64
 
-#define PIN_BUT_UP              7
-#define PIN_BUT_DOWN            8
+// verified on the board: the button that increases is on D8, the one that
+// decreases is on D7 -- the opposite of the silkscreen order
+#define PIN_BUT_UP              8
+#define PIN_BUT_DOWN            7
 #define PIN_BUT_SELECT          9
 #define PIN_SW_MODE             10
 #define PIN_DAC                 0

@@ -50,6 +50,8 @@ struct Voice {
   uint8_t  filt_shift;    // one pole high pass / low pass amount
   int32_t  fm_depth;      // FM index in increment units
   uint16_t level;         // output level 0..1023
+  uint32_t base_hz;       // base pitch, for the note name on screen
+  uint16_t decay_ms;      // envelope length, for the display
   // ---- runtime ----
   volatile uint8_t trigger;
   uint32_t ph[6];
@@ -115,6 +117,13 @@ static inline uint8_t map_shift(uint16_t p, uint8_t lo, uint8_t hi){
   return (uint8_t)(lo + (((uint32_t)p * (hi - lo)) >> 10));
 }
 
+// How long an envelope of this shift lasts, near enough: the exponential runs
+// from 1023 to zero in about seven time constants and the +1 term adds one more
+// linear ramp of 2^shift samples, so about 8 * 2^shift samples.
+static inline uint16_t env_ms(uint8_t shift){
+  return (uint16_t)(((uint32_t)(1UL << shift) * 8UL * 1000UL) / AUDIO_RATE);
+}
+
 // ------------------------------------------------------------- derivation ---
 // Called from the main loop whenever a parameter changes. No float, no division
 // per sample, and the only 64 bit divide is inside hz_to_inc().
@@ -126,42 +135,52 @@ void voice_update(uint8_t i){
   switch (v.alg){
     case ALG_BD: {
       uint32_t hz = map_hz(v.p_tune, 40, 110);
+      v.base_hz = hz;
       v.inc[0] = hz_to_inc(hz);
       v.inc_start = (v.inc[0] * (16 + (v.p_tone >> 6))) >> 3;   // sweep 2x .. 3.9x
       v.sweep_shift = 9;
       v.env_shift = map_shift(v.p_decay, 7, 13);
       v.env2_shift = 13;
+      v.decay_ms = env_ms(v.env_shift);
       break;
     }
     case ALG_SUB: {
       uint32_t hz = map_hz(v.p_tune, 25, 70);
+      v.base_hz = hz;
       v.inc[0] = hz_to_inc(hz);
       v.inc_start = v.inc[0];
       v.env_shift = map_shift(v.p_decay, 9, 14);
       v.env2_shift = 14;
+      v.decay_ms = env_ms(v.env_shift);
       break;
     }
     case ALG_SD: {
       uint32_t hz = map_hz(v.p_tune, 150, 350);
+      v.base_hz = hz;
       v.inc[0] = hz_to_inc(hz);
       v.inc[1] = (v.inc[0] * 3) >> 1;                 // 3:2, a fifth up
       v.env_shift  = map_shift(v.p_decay, 4, 9);      // tonal body
       v.env2_shift = map_shift(v.p_decay, 5, 10);     // noise tail, a bit longer
+      v.decay_ms = env_ms(v.env2_shift);              // the tail is what you hear
       v.mix = t;
       v.filt_shift = map_shift(v.p_tone, 2, 5);
       break;
     }
     case ALG_TOM: {
       uint32_t hz = map_hz(v.p_tune, 70, 250);
+      v.base_hz = hz;
       v.inc[0] = hz_to_inc(hz);
       v.inc_start = (v.inc[0] * (8 + (v.p_tone >> 7))) >> 3;    // bend 1.0x .. 1.9x
       v.sweep_shift = 10;
       v.env_shift = map_shift(v.p_decay, 6, 12);
       v.env2_shift = 12;
+      v.decay_ms = env_ms(v.env_shift);
       break;
     }
     case ALG_CLAP: {
       v.env_shift  = map_shift(v.p_decay, 7, 12);     // tail
+      v.base_hz = map_hz(v.p_tune, 800, 2500);        // band pass centre
+      v.decay_ms = env_ms(v.env_shift);
       v.env2_shift = 13;                              // burst gate
       v.filt_shift = map_shift(v.p_tune, 2, 5);       // band pass centre
       v.mix = t;
@@ -171,27 +190,33 @@ void voice_update(uint8_t i){
       // the 808's six square oscillators, scaled by the tune pot
       static const uint16_t RATIO[6] = { 1000, 1447, 1617, 1926, 2503, 2664 };
       uint32_t base = map_hz(v.p_tune, 250, 600);
+      v.base_hz = base;
       for (uint8_t k = 0; k < 6; k++)
         v.inc[k] = (uint32_t)(((((uint64_t)base * RATIO[k]) / 1000) << 32) / AUDIO_RATE);
       v.env_shift  = map_shift(v.p_decay, 1, 8);      // short = closed, long = open
+      v.decay_ms = env_ms(v.env_shift);
       v.env2_shift = 8;
       v.filt_shift = map_shift(v.p_tone, 1, 4);       // metal high pass
       break;
     }
     case ALG_FM: {
       uint32_t hz = map_hz(v.p_tune, 150, 800);
+      v.base_hz = hz;
       v.inc[0] = hz_to_inc(hz);
       v.inc[1] = (v.inc[0] * 141) / 100;
       v.fm_depth = (int32_t)(v.inc[0] >> 1) + (int32_t)(((uint64_t)v.inc[0] * v.p_tone) >> 11);
       v.env_shift  = map_shift(v.p_decay, 4, 10);
       v.env2_shift = map_shift(v.p_decay, 2, 8);      // index envelope, faster
+      v.decay_ms = env_ms(v.env_shift);
       break;
     }
     case ALG_RIM: {
       uint32_t hz = map_hz(v.p_tune, 600, 1800);
+      v.base_hz = hz;
       v.inc[0] = hz_to_inc(hz);
       v.env_shift  = map_shift(v.p_decay, 1, 5);
       v.env2_shift = 4;
+      v.decay_ms = env_ms(v.env_shift);
       v.mix = t;
       break;
     }

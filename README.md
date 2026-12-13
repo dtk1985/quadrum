@@ -52,28 +52,31 @@ so this board has no serial port: the firmware cannot log over USB.
 
 Every voice has four parameters:
 
-| parameter | meaning |
-| --- | --- |
-| tune | pitch, with a range that suits the algorithm (40-110 Hz for BD, 600-1800 Hz for RIM, and so on) |
-| decay | envelope length, from a 1 ms tick to a few seconds |
-| tone | the algorithm's character control: pitch sweep depth, tone/noise balance, filter amount, FM index |
-| level | output level |
+| parameter | meaning | shown as |
+| --- | --- | --- |
+| tune | pitch, with a range that suits the algorithm (40-110 Hz for BD, 600-1800 Hz for RIM, and so on) | the nearest note name, `E1`, `C#2` |
+| decay | envelope length, from a 1 ms tick to a few seconds | `45ms`, `1.20s` |
+| tone | the algorithm's character control | `2.4x` pitch sweep, `nz60%` noise share, `fm1.2` FM index, `mt60%` metal amount |
+| level | output level | `-3.0dB`, `OFF` |
 
-Eight kits are saved in the emulated EEPROM, each holding all four voices.
+Eight kits are saved in the emulated EEPROM, each holding all four voices. Kits
+that were never saved hand out the starting kit, and on the first run all eight
+are seeded with it, so no kit is empty.
 
 ## Controls
 
 | control | what it does |
 | --- | --- |
-| UP / DOWN | edit the current field (16 per press, 4 while held) |
+| UP / DOWN | edit the current field (16 per press, 4 while held). On this board the incrementing button is on D8 and the decrementing one on D7 |
 | SELECT | next field: ALG, TUN, DEC, TON, LEV, then the next voice |
 | SELECT held 1 s | save the current four voices into the selected kit |
 | MODE switch | EDIT, or KIT SELECT: UP/DOWN picks one of the 8 kits, SELECT loads it |
 
 The display shows one row per voice with its level bar, then the four parameters
-of the selected voice with the active field inverted. It is redrawn only when
-something changes: the SSD1306's charge pump bleeds into the DAC path on this
-panel, so there is no continuous display refresh.
+of the selected voice with the active field inverted. Everything is drawn above
+row 55, because the panel cutout covers the bottom of the screen. The display is
+redrawn only when something changes: the SSD1306's charge pump bleeds into the
+DAC path on this panel, so there is no continuous display refresh.
 
 ## Build and flash
 
@@ -94,7 +97,7 @@ arduino-cli upload  -p /dev/ttyACM0 --fqbn Seeeduino:samd:seeed_XIAO_m0 quadrum
 ```
 
 If the upload cannot find the board, double-tap the XIAO's reset button to drop
-it into the bootloader. Size: 63 208 bytes, 24 % of the flash.
+it into the bootloader. Size: 66 784 bytes, 25 % of the flash.
 
 ## Notes
 
