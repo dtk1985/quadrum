@@ -112,6 +112,7 @@ static const uint16_t ALG_DEFAULTS[ALG_COUNT][4] = {
 static const uint8_t BTN_PIN[NBTN] = { PIN_BUT_UP, PIN_BUT_DOWN, PIN_BUT_SELECT };
 bool     btn_raw[NBTN], btn_stable[NBTN], btn_edge[NBTN], btn_release[NBTN], btn_long[NBTN];
 uint32_t btn_change[NBTN], btn_down_at[NBTN];
+uint32_t ui_repeat_at[NBTN];        // value scan timing, per direction button
 
 void buttons_setup(){
   for (uint8_t i = 0; i < NBTN; i++){
@@ -171,7 +172,6 @@ static void trig_isr_3(){ voice[3].trigger = 1; }
 
 uint8_t ui_voice = 0, ui_field = FIELD_ALG, ui_kit = 0;
 bool    ui_set_mode = false, ui_dirty = true;
-uint32_t ui_repeat_at[NBTN];        // value scan timing, per direction button
 
 static const char FIELD_NAME[NFIELDS][4] = { "ALG", "TUN", "DEC", "TON", "LEV" };
 
