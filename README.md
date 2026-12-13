@@ -59,9 +59,11 @@ Every voice has four parameters:
 | tone | the algorithm's character control | `2.4x` pitch sweep, `nz60%` noise share, `fm1.2` FM index, `mt60%` metal amount |
 | level | output level | `-3.0dB`, `OFF` |
 
-Eight kits are saved in the emulated EEPROM, each holding all four voices. Kits
-that were never saved hand out the starting kit, and on the first run all eight
-are seeded with it, so no kit is empty.
+Switching a voice to another algorithm loads that algorithm's starting values
+(a kick's tuning means nothing to a hi-hat). Eight kits are saved in the
+emulated EEPROM, each holding all four voices. Kits that were never saved hand
+out the starting kit, and on the first run all eight are seeded with it, so no
+kit is empty.
 
 ## Controls
 

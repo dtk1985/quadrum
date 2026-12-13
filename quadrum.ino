@@ -83,6 +83,20 @@ void kit_load(uint8_t k){
   for (uint8_t i = 0; i < NUM_VOICES; i++) voice_update(i);
 }
 
+// A sensible starting point for every algorithm. Switching a voice to a new
+// algorithm loads these, because a kick's tuning and decay mean nothing to a
+// hi-hat: the fields are tune, decay, tone, level.
+static const uint16_t ALG_DEFAULTS[ALG_COUNT][4] = {
+  /* BD   */ { 480, 560, 700, 900 },
+  /* SUB  */ { 300, 800, 500, 850 },
+  /* SD   */ { 420, 420, 640, 800 },
+  /* TOM  */ { 380, 600, 400, 800 },
+  /* CLAP */ { 500, 520, 700, 750 },
+  /* HAT  */ { 400, 400, 600, 700 },
+  /* FM   */ { 450, 400, 600, 700 },
+  /* RIM  */ { 500, 300, 600, 750 },
+};
+
 // ------------------------------------------------------------------- inputs --
 #define NBTN 3
 static const uint8_t BTN_PIN[NBTN] = { PIN_BUT_UP, PIN_BUT_DOWN, PIN_BUT_SELECT };
@@ -151,7 +165,11 @@ void ui_step(int16_t delta){
     int16_t a = (int16_t)v.alg + delta;
     while (a < 0) a += ALG_COUNT;
     while (a >= ALG_COUNT) a -= ALG_COUNT;
-    v.alg = (uint8_t)a;
+    v.alg     = (uint8_t)a;
+    v.p_tune  = ALG_DEFAULTS[v.alg][0];
+    v.p_decay = ALG_DEFAULTS[v.alg][1];
+    v.p_tone  = ALG_DEFAULTS[v.alg][2];
+    v.p_level = ALG_DEFAULTS[v.alg][3];
   } else {
     uint16_t *p = (ui_field == FIELD_TUNE)  ? &v.p_tune :
                   (ui_field == FIELD_DECAY) ? &v.p_decay :
@@ -320,10 +338,14 @@ void screen_on(){
 // --------------------------------------------------------------------- setup --
 void voices_defaults(){
   // a starting kit: kick, snare, closed hat, clap
-  voice[0].alg = ALG_BD;   voice[0].p_tune = 480; voice[0].p_decay = 560; voice[0].p_tone = 700; voice[0].p_level = 900;
-  voice[1].alg = ALG_SD;   voice[1].p_tune = 420; voice[1].p_decay = 420; voice[1].p_tone = 640; voice[1].p_level = 800;
-  voice[2].alg = ALG_HAT;  voice[2].p_tune = 400; voice[2].p_decay = 400; voice[2].p_tone = 600; voice[2].p_level = 700;
-  voice[3].alg = ALG_CLAP; voice[3].p_tune = 500; voice[3].p_decay = 520; voice[3].p_tone = 700; voice[3].p_level = 750;
+  static const uint8_t START[NUM_VOICES] = { ALG_BD, ALG_SD, ALG_HAT, ALG_CLAP };
+  for (uint8_t i = 0; i < NUM_VOICES; i++){
+    voice[i].alg     = START[i];
+    voice[i].p_tune  = ALG_DEFAULTS[START[i]][0];
+    voice[i].p_decay = ALG_DEFAULTS[START[i]][1];
+    voice[i].p_tone  = ALG_DEFAULTS[START[i]][2];
+    voice[i].p_level = ALG_DEFAULTS[START[i]][3];
+  }
 }
 
 void settings_load(){
