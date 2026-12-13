@@ -5,10 +5,14 @@
   PCB). No samples: every voice is synthesised, so the flash holds code instead
   of waveforms.
 
-  Controls, in SET mode (in PLAY the screen is off and the buttons are ignored)
-    BUT UP / DOWN   short press: step the current field. Held 0.7 s: next or
-                    previous kit, loaded so it can be auditioned against the
-                    triggers
+  Controls, in SET mode. In PLAY the screen is off, the buttons do nothing at
+  all and whatever is held is forgotten, so the panel cannot be knocked.
+    BUT UP / DOWN   on the algorithm field: a short press takes the next or
+                    previous algorithm, and holding 0.7 s steps through the kits,
+                    loading each one so it can be auditioned
+                    on a value field (tune, decay, tone, level): a short press
+                    steps the value, and holding scans through it, starting after
+                    0.5 s and then one step every 0.1 s
     BUT SELECT      short press: next field (algorithm, tune, decay, tone, level,
                     then the next voice). Held 1 s: save into the current kit
     MODE switch     SET: screen on and editable. PLAY: screen off, charge pump
@@ -43,7 +47,9 @@ void voices_defaults();     // used by kit_load() before it is defined
 // the other is PLAY (screen dark, so the OLED's charge pump and its I2C traffic
 // stay away from the DAC). Flip this if the two come out swapped.
 #define SW_SET_LEVEL   LOW
-#define KIT_HOLD_MS    700      // UP/DOWN held this long changes the kit
+#define KIT_HOLD_MS    700      // on the algorithm field: held this long changes kit
+#define SCAN_DELAY_MS  500      // on a value field: held this long starts scanning
+#define SCAN_STEP_MS   100      // and then one step this often
 
 void kit_save(uint8_t k){
   uint8_t buf[KIT_VOICE_BYTES];
@@ -93,10 +99,10 @@ void kit_load(uint8_t k){
 static const uint16_t ALG_DEFAULTS[ALG_COUNT][4] = {
   /* BD   */ { 480, 560, 700, 900 },
   /* SUB  */ { 300, 800, 500, 850 },
-  /* SD   */ { 420, 420, 640, 800 },
+  /* SD   */ { 420, 676, 640, 800 },
   /* TOM  */ { 380, 600, 400, 800 },
-  /* CLAP */ { 500, 520, 700, 750 },
-  /* HAT  */ { 400, 400, 600, 700 },
+  /* CLAP */ { 500, 776, 700, 750 },
+  /* HAT  */ { 400, 656, 600, 700 },
   /* FM   */ { 450, 400, 600, 700 },
   /* RIM  */ { 500, 300, 600, 750 },
 };
@@ -113,6 +119,16 @@ void buttons_setup(){
     btn_raw[i] = btn_stable[i] = true;      // released = HIGH
     btn_change[i] = btn_down_at[i] = 0;
     btn_edge[i] = btn_release[i] = btn_long[i] = false;
+  }
+}
+
+// Called while the screen is off and on entering SET: whatever is held must not
+// turn into an edit later, that is exactly the accidental change to avoid.
+void buttons_forget(uint32_t now){
+  for (uint8_t i = 0; i < NBTN; i++){
+    btn_long[i] = true;                 // a held button counts as already handled
+    btn_edge[i] = btn_release[i] = false;
+    ui_repeat_at[i] = now + SCAN_DELAY_MS;
   }
 }
 
@@ -155,6 +171,7 @@ static void trig_isr_3(){ voice[3].trigger = 1; }
 
 uint8_t ui_voice = 0, ui_field = FIELD_ALG, ui_kit = 0;
 bool    ui_set_mode = false, ui_dirty = true;
+uint32_t ui_repeat_at[NBTN];        // value scan timing, per direction button
 
 static const char FIELD_NAME[NFIELDS][4] = { "ALG", "TUN", "DEC", "TON", "LEV" };
 
@@ -423,29 +440,49 @@ void loop(){
     else          screen_off();
   }
 
-  if (ui_set_mode){
-    // UP / DOWN: a short press steps the current field, a long press changes the
-    // kit. There is no kit page any more, the long press is the whole story.
-    for (uint8_t i = 0; i < 2; i++){
-      int8_t dir = (i == 0) ? 1 : -1;
+  if (!ui_set_mode){
+    // PLAY: screen off, panel inert. Forget whatever is held so nothing can be
+    // knocked by accident.
+    buttons_forget(now);
+    return;
+  }
+
+  const bool alg_field = (ui_field == FIELD_ALG);
+  for (uint8_t i = 0; i < 2; i++){
+    int8_t dir = (i == 0) ? 1 : -1;
+    if (alg_field){
+      // choosing a drum: a long hold changes kit, a short press takes the next
+      // algorithm (and its starting values)
       if (btn_stable[i] && !btn_long[i] && btn_held_ms(i, now) > KIT_HOLD_MS){
         btn_long[i] = true;
         kit_step(dir);
       }
       if (btn_release[i] && !btn_long[i])
         ui_step((int16_t)(dir * ui_step_size(ui_field)));
+    } else {
+      // editing a value: a short press steps, holding scans without tapping
+      if (btn_edge[i]){
+        ui_step((int16_t)(dir * ui_step_size(ui_field)));
+        ui_repeat_at[i] = now + SCAN_DELAY_MS;
+        btn_long[i] = true;
+      }
+      if (btn_stable[i] && btn_long[i] && now >= ui_repeat_at[i]){
+        ui_step((int16_t)(dir * ui_step_size(ui_field)));
+        ui_repeat_at[i] = now + SCAN_STEP_MS;
+      }
     }
-    // SELECT: a short press moves to the next field, a long press saves the
-    // current four voices into the selected kit
-    if (btn_stable[2] && !btn_long[2] && btn_held_ms(2, now) > 1000){
-      btn_long[2] = true;
-      kit_save(ui_kit);
-      EEPROM.write(LASTKIT_ADDR, ui_kit);
-      EEPROM.commit();
-      ui_dirty = true;
-    }
-    if (btn_release[2] && !btn_long[2]) ui_next_field();
-
-    if (ui_dirty){ draw_ui(); ui_dirty = false; }
   }
+
+  // SELECT: a short press moves to the next field, a long press saves the
+  // current four voices into the selected kit
+  if (btn_stable[2] && !btn_long[2] && btn_held_ms(2, now) > 1000){
+    btn_long[2] = true;
+    kit_save(ui_kit);
+    EEPROM.write(LASTKIT_ADDR, ui_kit);
+    EEPROM.commit();
+    ui_dirty = true;
+  }
+  if (btn_release[2] && !btn_long[2]) ui_next_field();
+
+  if (ui_dirty){ draw_ui(); ui_dirty = false; }
 }

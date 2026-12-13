@@ -72,11 +72,11 @@ kit is empty.
 
 | control | what it does |
 | --- | --- |
-| UP / DOWN | a short press steps the current field: algorithm by one, tune about a semitone, decay and tone an eighth of the range, level about 2 dB. On this board the incrementing button is on D8 and the decrementing one on D7 |
-| UP / DOWN held 0.7 s | steps to the next or previous kit and loads it, so kits can be auditioned against the triggers |
+| UP / DOWN on the algorithm field | a short press takes the next or previous algorithm, loading that algorithm's starting values; holding 0.7 s steps to the next or previous kit and loads it, so kits can be auditioned against the triggers. On this board the incrementing button is on D8, the decrementing one on D7 |
+| UP / DOWN on a value field | a short press steps the value (tune about a semitone, decay and tone an eighth of the range, level about 2 dB); holding scans through it, starting after 0.5 s and then one step every 0.1 s |
 | SELECT | next field: ALG, TUN, DEC, TON, LEV, then the next voice |
 | SELECT held 1 s | save the current four voices into the selected kit |
-| MODE switch | SET: screen on and editable. PLAY: screen off, charge pump included, so the panel stays out of the DAC path |
+| MODE switch | SET: screen on and editable. PLAY: screen off, charge pump included, so the panel stays out of the DAC path -- and the buttons do nothing at all there, so nothing can be knocked by accident |
 
 The display shows one row per voice with its level bar, then the four parameters
 of the selected voice with the active field inverted. Everything is drawn above
