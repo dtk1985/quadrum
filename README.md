@@ -55,7 +55,7 @@ Every voice has four parameters:
 | parameter | meaning | shown as |
 | --- | --- | --- |
 | tune | pitch, with a range that suits the algorithm (40-110 Hz for BD, 600-1800 Hz for RIM, and so on) | the nearest note name, `E1`, `C#2` |
-| decay | envelope length, from a 1 ms tick to a few seconds | `45ms`, `1.20s` |
+| decay | envelope length, from a sub-millisecond tick to a few seconds (BD is roughly 58 ms to 3.7 s, SUB 234 ms to 7.5 s) | `45ms`, `1.20s` |
 | tone | the algorithm's character control | `2.4x` pitch sweep, `nz60%` noise share, `fm1.2` FM index, `mt60%` metal amount |
 | level | output level | `-3.0dB`, `OFF` |
 

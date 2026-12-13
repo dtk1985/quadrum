@@ -220,8 +220,9 @@ static void fmt_note(char *out, size_t n, uint32_t hz){
 }
 
 static void fmt_decay(char *out, size_t n, uint16_t ms){
-  if (ms >= 1000) snprintf(out, n, "%.2fs", (double)ms / 1000.0);
-  else            snprintf(out, n, "%ums", (unsigned)ms);
+  if (ms >= 1000)   snprintf(out, n, "%.2fs", (double)ms / 1000.0);
+  else if (ms >= 10) snprintf(out, n, "%ums", (unsigned)ms);
+  else               snprintf(out, n, "%.1fms", (double)ms);
 }
 
 static void fmt_level(char *out, size_t n, uint16_t p){

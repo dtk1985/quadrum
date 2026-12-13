@@ -25,6 +25,13 @@
 
 #define NUM_VOICES   4
 #define ENV_MAX      1023
+// The envelope keeps ENV_FRAC fractional bits. Without them the decay step
+// (env >> shift) rounds to zero as soon as the envelope is smaller than 2^shift,
+// which turned every long decay into the same ~43 ms linear ramp: the pot did
+// nothing above shift 10. With the extra precision a shift step really does
+// double the decay.
+#define ENV_FRAC     6
+#define ENV_MAX_F    ((uint32_t)ENV_MAX << ENV_FRAC)
 #define SINE_BITS    9
 #define SINE_SIZE    (1 << SINE_BITS)
 
@@ -56,7 +63,7 @@ struct Voice {
   volatile uint8_t trigger;
   uint32_t ph[6];
   uint32_t inc_cur;
-  uint16_t env, env2;
+  uint32_t env, env2;
   uint32_t noise;
   int32_t  hp, lp;
   uint8_t  burst;
@@ -103,10 +110,10 @@ static inline int32_t square_sig(uint32_t ph){       // +/-1023
   return (ph & 0x80000000u) ? 1023 : -1023;
 }
 
-static inline uint16_t env_decay(uint16_t e, uint8_t shift){
+static inline uint32_t env_decay(uint32_t e, uint8_t shift){
   if (!e) return 0;
-  uint16_t d = (uint16_t)((e >> shift) + 1);
-  return (e > d) ? (uint16_t)(e - d) : 0;
+  uint32_t d = (e >> shift) + 1;
+  return (e > d) ? (e - d) : 0;
 }
 
 static inline uint32_t map_hz(uint16_t p, uint32_t lo, uint32_t hi){
@@ -121,7 +128,9 @@ static inline uint8_t map_shift(uint16_t p, uint8_t lo, uint8_t hi){
 // from 1023 to zero in about seven time constants and the +1 term adds one more
 // linear ramp of 2^shift samples, so about 8 * 2^shift samples.
 static inline uint16_t env_ms(uint8_t shift){
-  return (uint16_t)(((uint32_t)(1UL << shift) * 8UL * 1000UL) / AUDIO_RATE);
+  // the envelope falls from ENV_MAX to zero in about ln(1023 << ENV_FRAC) time
+  // constants, near enough 11
+  return (uint16_t)(((uint32_t)(1UL << shift) * 11UL * 1000UL) / AUDIO_RATE);
 }
 
 // ------------------------------------------------------------- derivation ---
@@ -226,8 +235,8 @@ void voice_update(uint8_t i){
 // ------------------------------------------------------------- note start ---
 // Called from the audio interrupt when the trigger flag is set.
 static inline void voice_note_on(Voice &v){
-  v.env  = ENV_MAX;
-  v.env2 = ENV_MAX;
+  v.env  = ENV_MAX_F;
+  v.env2 = ENV_MAX_F;
   for (uint8_t k = 0; k < 6; k++) v.ph[k] = 0;
   v.inc_cur = v.inc_start;
   v.hp = 0;
@@ -245,6 +254,8 @@ static inline void voice_note_on(Voice &v){
 
 static inline int32_t voice_render(Voice &v){
   int32_t out = 0;
+  const uint16_t e1 = (uint16_t)(v.env  >> ENV_FRAC);      // 0..1023
+  const uint16_t e2 = (uint16_t)(v.env2 >> ENV_FRAC);
 
   switch (v.alg){
     case ALG_BD:
@@ -255,7 +266,7 @@ static inline int32_t voice_render(Voice &v){
         v.inc_cur -= (d ? d : 1);
       } else v.inc_cur = v.inc[0];
       v.ph[0] += v.inc_cur;
-      out = (sine_lookup(v.ph[0]) * (int32_t)v.env) >> 10;
+      out = (sine_lookup(v.ph[0]) * (int32_t)e1) >> 10;
       break;
     }
     case ALG_SD: {
@@ -266,20 +277,20 @@ static inline int32_t voice_render(Voice &v){
       v.hp += (nz - v.hp) >> v.filt_shift;
       int32_t snap = nz - v.hp;
       int32_t m = (int32_t)v.mix;
-      out = ((body * (255 - m)) >> 8) * (int32_t)v.env >> 10;
-      out += ((snap * m) >> 8) * (int32_t)v.env2 >> 10;
+      out = ((body * (255 - m)) >> 8) * (int32_t)e1 >> 10;
+      out += ((snap * m) >> 8) * (int32_t)e2 >> 10;
       break;
     }
     case ALG_CLAP: {
       if (v.burst){
         if (++v.burst_cnt < CLAP_ON){
-          v.env2 = ENV_MAX;
+          v.env2 = ENV_MAX_F;
         } else if (v.burst_cnt < CLAP_ON + CLAP_GAP){
           v.env2 = 0;
         } else {
           v.burst_cnt = 0;
           v.burst--;
-          v.env2 = ENV_MAX;
+          v.env2 = ENV_MAX_F;
         }
       } else {
         v.env2 = 0;
@@ -288,7 +299,7 @@ static inline int32_t voice_render(Voice &v){
       v.hp += (nz - v.hp) >> v.filt_shift;             // high pass
       int32_t bp = nz - v.hp;
       v.lp += (bp - v.lp) >> 2;                        // and a gentle low pass
-      int32_t amp = v.env2 ? ENV_MAX : (int32_t)v.env;
+      int32_t amp = v.env2 ? ENV_MAX : (int32_t)e1;   // burst, else the tail
       int32_t m = (int32_t)v.mix;
       int32_t clean = v.lp;
       int32_t bright = bp;
@@ -304,23 +315,23 @@ static inline int32_t voice_render(Voice &v){
       metal >>= 2;                                     // six squares, +/-(1.5 x 1023)
       v.hp += (metal - v.hp) >> v.filt_shift;          // the metal difference tone
       int32_t hpf = metal - v.hp;
-      out = (hpf * (int32_t)v.env) >> 10;
+      out = (hpf * (int32_t)e1) >> 10;
       break;
     }
     case ALG_FM: {
       v.ph[1] += v.inc[1];
       int32_t mod = (int32_t)(((int64_t)sine_lookup(v.ph[1]) * v.fm_depth) >> 10);
-      int32_t dev = (mod >> 10) * (int32_t)v.env2;
+      int32_t dev = (mod >> 10) * (int32_t)e2;
       v.ph[0] += (uint32_t)((int32_t)v.inc[0] + dev);
-      out = (sine_lookup(v.ph[0]) * (int32_t)v.env) >> 10;
+      out = (sine_lookup(v.ph[0]) * (int32_t)e1) >> 10;
       break;
     }
     case ALG_RIM: {
       v.ph[0] += v.inc[0];
       int32_t nz = noise_sig(&v.noise);
       int32_t m = (int32_t)v.mix;
-      int32_t tone = (sine_lookup(v.ph[0]) * (int32_t)v.env) >> 10;
-      int32_t tick = ((nz * (int32_t)v.env2) >> 10);
+      int32_t tone = (sine_lookup(v.ph[0]) * (int32_t)e1) >> 10;
+      int32_t tick = ((nz * (int32_t)e2) >> 10);
       out = ((tone * (255 - m)) >> 8) + ((tick * m) >> 8);
       break;
     }
