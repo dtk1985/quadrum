@@ -10,9 +10,12 @@ while the drums play.
 The stock firmware plays sample one-shots from a busy-wait loop. That freezes the
 panel while audio runs (which is why the module has a toggle switch), and adding
 a sound means converting a wav to 8-bit RAW, dumping it into a C array and
-recompiling. Here the audio lives in a timer interrupt, the UI stays live, and
-the sounds are circuits rather than files: the 808's character comes from its
-topologies, not from its samples.
+recompiling. Here the audio lives in a timer interrupt, so the main loop is free
+and the parameters can be edited while the drums keep playing; the sounds are
+circuits rather than files, because the 808's character comes from its topologies,
+not from its samples. The screen itself is dark in PLAY: this panel's SSD1306
+charge pump bleeds a continuous hum into the DAC path, and switching it off is
+what removes it.
 
 ## Hardware
 

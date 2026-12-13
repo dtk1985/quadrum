@@ -22,9 +22,10 @@
 
   Audio is a TC4 timer interrupt at AUDIO_RATE. The original firmware played
   samples from a busy-wait loop, which blocked the UI completely -- that is why
-  HAGIWO has a toggle switch to stop playback before editing. Here the audio
-  runs in the timer ISR and the main loop is free, so the panel is editable
-  while the drums play.
+  HAGIWO has a toggle switch to stop playback before editing. Here the audio runs
+  in the timer ISR and the main loop is free, so the parameters can be edited
+  while the drums keep playing -- but the screen is lit only in SET, because this
+  panel's SSD1306 charge pump bleeds a continuous hum into the DAC path.
 */
 #pragma once
 

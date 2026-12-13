@@ -3,17 +3,21 @@
 
   A four voice drum synth for the HAGIWO 4ch sampler hardware (CATs Eurosynth
   PCB). No samples: every voice is synthesised, so the flash holds code instead
-  of waveforms and every parameter is editable while the drums play.
+  of waveforms.
 
-  Controls
-    BUT UP / DOWN   edit the current field, or pick a kit in KIT mode
-    BUT SELECT      next field (algorithm, tune, decay, tone, level, next voice),
-                    or LOAD the selected kit in KIT mode
-    SELECT held     saves the current four voices into the selected kit
-    MODE switch     EDIT mode / KIT mode
+  Controls, in SET mode (in PLAY the screen is off and the buttons are ignored)
+    BUT UP / DOWN   short press: step the current field. Held 0.7 s: next or
+                    previous kit, loaded so it can be auditioned against the
+                    triggers
+    BUT SELECT      short press: next field (algorithm, tune, decay, tone, level,
+                    then the next voice). Held 1 s: save into the current kit
+    MODE switch     SET: screen on and editable. PLAY: screen off, charge pump
+                    included, which is what keeps this panel's OLED out of the
+                    DAC -- with it lit there is a continuous hum
 
-  The screen shows one row per voice with its level bar, then the four
-  parameters of the selected voice on the bottom two lines.
+  The screen shows one row per voice with its level bar, then the four parameters
+  of the selected voice. Everything is drawn above row 55, because the panel
+  cutout covers the bottom of the screen.
 */
 #include <Wire.h>
 #include <Adafruit_GFX.h>
