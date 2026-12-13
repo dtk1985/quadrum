@@ -35,9 +35,11 @@ void voices_defaults();     // used by kit_load() before it is defined
 #define KIT_ADDR(k)    (2 + (k) * NUM_VOICES * KIT_VOICE_BYTES)
 #define LAST_KIT_MAX   (2 + NUM_KITS * NUM_VOICES * KIT_VOICE_BYTES)
 
-// The toggle switch reads as a level: which position is KIT mode depends on how
-// the switch is mounted, so flip this if the two modes come out swapped.
-#define SW_KIT_LEVEL   LOW
+// The toggle switch reads as a level: one position is SET (screen on, editable),
+// the other is PLAY (screen dark, so the OLED's charge pump and its I2C traffic
+// stay away from the DAC). Flip this if the two come out swapped.
+#define SW_SET_LEVEL   LOW
+#define KIT_HOLD_MS    700      // UP/DOWN held this long changes the kit
 
 void kit_save(uint8_t k){
   uint8_t buf[KIT_VOICE_BYTES];
@@ -84,7 +86,7 @@ void kit_load(uint8_t k){
 // ------------------------------------------------------------------- inputs --
 #define NBTN 3
 static const uint8_t BTN_PIN[NBTN] = { PIN_BUT_UP, PIN_BUT_DOWN, PIN_BUT_SELECT };
-bool     btn_raw[NBTN], btn_stable[NBTN], btn_edge[NBTN];
+bool     btn_raw[NBTN], btn_stable[NBTN], btn_edge[NBTN], btn_release[NBTN], btn_long[NBTN];
 uint32_t btn_change[NBTN], btn_down_at[NBTN];
 
 void buttons_setup(){
@@ -92,7 +94,7 @@ void buttons_setup(){
     pinMode(BTN_PIN[i], INPUT_PULLUP);
     btn_raw[i] = btn_stable[i] = true;      // released = HIGH
     btn_change[i] = btn_down_at[i] = 0;
-    btn_edge[i] = false;
+    btn_edge[i] = btn_release[i] = btn_long[i] = false;
   }
 }
 
@@ -100,10 +102,12 @@ void buttons_poll(uint32_t now){
   for (uint8_t i = 0; i < NBTN; i++){
     bool raw = (digitalRead(BTN_PIN[i]) == LOW);
     btn_edge[i] = false;
+    btn_release[i] = false;
     if (raw != btn_raw[i]){ btn_raw[i] = raw; btn_change[i] = now; }
     if ((now - btn_change[i]) > 5 && btn_stable[i] != raw){
       btn_stable[i] = raw;
-      if (raw){ btn_edge[i] = true; btn_down_at[i] = now; }
+      if (raw){ btn_edge[i] = true; btn_down_at[i] = now; btn_long[i] = false; }
+      else      btn_release[i] = true;
     }
   }
 }
@@ -132,8 +136,7 @@ static void trig_isr_3(){ voice[3].trigger = 1; }
 #define NFIELDS     5
 
 uint8_t ui_voice = 0, ui_field = FIELD_ALG, ui_kit = 0;
-bool    ui_kit_mode = false, ui_dirty = true;
-uint32_t ui_repeat_at = 0;
+bool    ui_set_mode = false, ui_dirty = true;
 
 static const char FIELD_NAME[NFIELDS][4] = { "ALG", "TUN", "DEC", "TON", "LEV" };
 
@@ -159,6 +162,21 @@ void ui_step(int16_t delta){
     *p = (uint16_t)val;
   }
   ui_show_field();
+}
+
+// One press, one step. A single step of 16 never changed the algorithm at all:
+// 16 is a multiple of the eight algorithms, so the field sat still. The sizes
+// are chosen so a step is audible and the whole range is a sane number of
+// presses: tune about a semitone, decay and tone an eighth of the range,
+// level about 2 dB.
+int16_t ui_step_size(uint8_t field){
+  switch (field){
+    case FIELD_ALG:   return 1;
+    case FIELD_TUNE:  return 60;
+    case FIELD_DECAY: return 128;
+    case FIELD_TONE:  return 128;
+    default:          return 32;
+  }
 }
 
 void ui_next_field(){
@@ -221,7 +239,7 @@ static void fmt_tone(char *out, size_t n, Voice &v){
 void draw_row(uint8_t i){
   uint8_t y = ROW_Y(i);
   Voice &v = voice[i];
-  bool sel = (!ui_kit_mode && i == ui_voice);
+  bool sel = (i == ui_voice);
   if (sel) display.fillRect(0, y, 128, 8, SSD1306_WHITE);
   display.setTextColor(sel ? SSD1306_BLACK : SSD1306_WHITE, sel ? SSD1306_WHITE : SSD1306_BLACK);
   display.setCursor(0, y);
@@ -241,7 +259,7 @@ void draw_row(uint8_t i){
 }
 
 void draw_field(uint8_t field, uint8_t x, uint8_t y, const char *value){
-  bool act = (!ui_kit_mode && field == ui_field);
+  bool act = (field == ui_field);
   if (act) display.fillRect(x, y, FIELD_W, 8, SSD1306_WHITE);
   display.setTextColor(act ? SSD1306_BLACK : SSD1306_WHITE, act ? SSD1306_WHITE : SSD1306_BLACK);
   display.setCursor(x, y);
@@ -254,7 +272,7 @@ void draw_ui(){
   display.setTextColor(SSD1306_WHITE, SSD1306_BLACK);
 
   display.setCursor(0, 0);
-  display.print(ui_kit_mode ? "KIT SELECT" : "EDIT");
+  display.print("SET");
   display.setCursor(92, 0);
   char head[14];
   snprintf(head, sizeof(head), "KIT %u", (unsigned)(ui_kit + 1));
@@ -283,6 +301,22 @@ void draw_ui(){
   display.display();
 }
 
+// ------------------------------------------------------------------- screen --
+// PLAY means the panel is dark. Turning the display off also turns its charge
+// pump off, which is what keeps the panel out of the DAC path.
+void screen_off(){
+  display.ssd1306_command(SSD1306_DISPLAYOFF);
+  display.ssd1306_command(SSD1306_CHARGEPUMP);
+  display.ssd1306_command(0x10);            // charge pump off
+}
+
+void screen_on(){
+  display.ssd1306_command(SSD1306_CHARGEPUMP);
+  display.ssd1306_command(0x14);            // charge pump on
+  display.ssd1306_command(SSD1306_DISPLAYON);
+  ui_dirty = true;
+}
+
 // --------------------------------------------------------------------- setup --
 void voices_defaults(){
   // a starting kit: kick, snare, closed hat, clap
@@ -308,6 +342,19 @@ void settings_load(){
   }
 }
 
+// Load a kit by hand from the panel: a long press on UP or DOWN steps through
+// the kits and loads each one, so they can be auditioned against the triggers.
+void kit_step(int8_t dir){
+  int8_t k = (int8_t)ui_kit + dir;
+  if (k < 0) k = NUM_KITS - 1;
+  if (k >= NUM_KITS) k = 0;
+  ui_kit = (uint8_t)k;
+  kit_load(ui_kit);
+  EEPROM.write(LASTKIT_ADDR, ui_kit);
+  EEPROM.commit();
+  ui_dirty = true;
+}
+
 void setup(){
   buttons_setup();
   pinMode(PIN_SW_MODE, INPUT_PULLUP);
@@ -327,10 +374,12 @@ void setup(){
   if (!display.begin(SSD1306_SWITCHCAPVCC, I2C_OLED_ADDRESS)){
     // no screen: the drums still play
   }
-  display.clearDisplay();
-  display.display();
 
   settings_load();
+
+  ui_set_mode = (digitalRead(PIN_SW_MODE) == SW_SET_LEVEL);
+  if (ui_set_mode){ screen_on(); ui_dirty = true; }
+  else              screen_off();
 
   audio_setup();          // from here on the timer interrupt owns the DAC
 }
@@ -340,38 +389,36 @@ void loop(){
   uint32_t now = millis();
   buttons_poll(now);
 
-  bool kit_mode = (digitalRead(PIN_SW_MODE) == SW_KIT_LEVEL);
-  if (kit_mode != ui_kit_mode){ ui_kit_mode = kit_mode; ui_dirty = true; }
+  bool set_mode = (digitalRead(PIN_SW_MODE) == SW_SET_LEVEL);
+  if (set_mode != ui_set_mode){
+    ui_set_mode = set_mode;
+    if (set_mode) screen_on();
+    else          screen_off();
+  }
 
-  // SELECT held for a second saves the current voices into the current kit
-  if (btn_held_ms(2, now) > 1000 && btn_stable[2]){
-    static uint32_t saved_at = 0;
-    if (now - saved_at > 1200){
+  if (ui_set_mode){
+    // UP / DOWN: a short press steps the current field, a long press changes the
+    // kit. There is no kit page any more, the long press is the whole story.
+    for (uint8_t i = 0; i < 2; i++){
+      int8_t dir = (i == 0) ? 1 : -1;
+      if (btn_stable[i] && !btn_long[i] && btn_held_ms(i, now) > KIT_HOLD_MS){
+        btn_long[i] = true;
+        kit_step(dir);
+      }
+      if (btn_release[i] && !btn_long[i])
+        ui_step((int16_t)(dir * ui_step_size(ui_field)));
+    }
+    // SELECT: a short press moves to the next field, a long press saves the
+    // current four voices into the selected kit
+    if (btn_stable[2] && !btn_long[2] && btn_held_ms(2, now) > 1000){
+      btn_long[2] = true;
       kit_save(ui_kit);
       EEPROM.write(LASTKIT_ADDR, ui_kit);
       EEPROM.commit();
-      saved_at = now;
       ui_dirty = true;
     }
-  }
+    if (btn_release[2] && !btn_long[2]) ui_next_field();
 
-  if (ui_kit_mode){
-    if (btn_edge[0]){ ui_kit = (uint8_t)((ui_kit == 0) ? NUM_KITS - 1 : ui_kit - 1); ui_dirty = true; }
-    if (btn_edge[1]){ ui_kit = (uint8_t)((ui_kit + 1) % NUM_KITS); ui_dirty = true; }
-    if (btn_edge[2]){ kit_load(ui_kit); EEPROM.write(LASTKIT_ADDR, ui_kit); EEPROM.commit(); ui_dirty = true; }
-  } else {
-    bool step = false;
-    int16_t delta = 0;
-    if (btn_edge[0]){ delta =  16; step = true; ui_repeat_at = now + 450; }
-    if (btn_edge[1]){ delta = -16; step = true; ui_repeat_at = now + 450; }
-    if (!step && (btn_stable[0] || btn_stable[1]) && now > ui_repeat_at){
-      delta = btn_stable[0] ? 4 : -4;
-      step = true;
-      ui_repeat_at = now + 70;                 // held: fine steps
-    }
-    if (step) ui_step(delta);
-    if (btn_edge[2]) ui_next_field();
+    if (ui_dirty){ draw_ui(); ui_dirty = false; }
   }
-
-  if (ui_dirty){ draw_ui(); ui_dirty = false; }
 }

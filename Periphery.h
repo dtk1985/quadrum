@@ -73,7 +73,10 @@ static inline void audio_setup(){
   while (TC4->COUNT16.STATUS.bit.SYNCBUSY);
 
   TC4->COUNT16.INTENSET.reg = TC_INTENSET_MC0;
-  NVIC_SetPriority(TC4_IRQn, 0);          // audio outranks the trigger inputs
+  // Priority 1: higher than nothing, but BELOW the USB interrupt (the core puts
+  // USB at 0). A 24 kHz audio ISR at 0 would delay the USB stack, and the
+  // upload's 1200 bps touch reset needs that stack to stay responsive.
+  NVIC_SetPriority(TC4_IRQn, 1);
   NVIC_EnableIRQ(TC4_IRQn);
   TC4->COUNT16.CTRLA.reg |= TC_CTRLA_ENABLE;
   while (TC4->COUNT16.STATUS.bit.SYNCBUSY);

@@ -67,16 +67,17 @@ are seeded with it, so no kit is empty.
 
 | control | what it does |
 | --- | --- |
-| UP / DOWN | edit the current field (16 per press, 4 while held). On this board the incrementing button is on D8 and the decrementing one on D7 |
+| UP / DOWN | a short press steps the current field: algorithm by one, tune about a semitone, decay and tone an eighth of the range, level about 2 dB. On this board the incrementing button is on D8 and the decrementing one on D7 |
+| UP / DOWN held 0.7 s | steps to the next or previous kit and loads it, so kits can be auditioned against the triggers |
 | SELECT | next field: ALG, TUN, DEC, TON, LEV, then the next voice |
 | SELECT held 1 s | save the current four voices into the selected kit |
-| MODE switch | EDIT, or KIT SELECT: UP/DOWN picks one of the 8 kits, SELECT loads it |
+| MODE switch | SET: screen on and editable. PLAY: screen off, charge pump included, so the panel stays out of the DAC path |
 
 The display shows one row per voice with its level bar, then the four parameters
 of the selected voice with the active field inverted. Everything is drawn above
-row 55, because the panel cutout covers the bottom of the screen. The display is
-redrawn only when something changes: the SSD1306's charge pump bleeds into the
-DAC path on this panel, so there is no continuous display refresh.
+row 55, because the panel cutout covers the bottom of the screen. In PLAY it is
+switched off entirely, charge pump included, because that is what keeps this
+panel's OLED out of the audio; it is only redrawn when something changes.
 
 ## Build and flash
 
@@ -96,14 +97,17 @@ arduino-cli compile --fqbn Seeeduino:samd:seeed_XIAO_m0 quadrum
 arduino-cli upload  -p /dev/ttyACM0 --fqbn Seeeduino:samd:seeed_XIAO_m0 quadrum
 ```
 
-If the upload cannot find the board, double-tap the XIAO's reset button to drop
-it into the bootloader. Size: 66 784 bytes, 25 % of the flash.
+If an upload reports `No device found on ttyACM0`, check the board is actually
+plugged in first, then simply run `arduino-cli upload` again, or double-tap the
+XIAO's reset button to hold it in the bootloader. Size: 66 140 bytes, 25 %.
 
 ## Notes
 
 * No samples anywhere: a kit is four voices of five bytes in the emulated EEPROM.
 * The audio runs at 24 kHz from the TC4 timer, writing the DAC register directly,
-  so the main loop is free for the display and the buttons.
+  so the main loop is free for the display and the buttons. That interrupt sits at
+  priority 1, below the USB interrupt the core installs at 0, so USB work is never
+  held up by audio.
 * The triggers are digital only (this panel has no CV inputs), so there is no
   velocity or accent; reading the gate length would be the way to add one.
 
