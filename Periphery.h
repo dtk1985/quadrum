@@ -7,7 +7,7 @@
 
     D0   audio out, the SAMD21's 10 bit DAC (3.3 Vpp, the panel op-amp takes it
          to 5 Vpp around 0 V -- so a centred 10 bit value is silence)
-    D1   trigger 1 (INPUT_PULLDOWN, the input LED clamps the incoming 5 V)
+    D1   trigger 1   (INPUT_PULLDOWN, see the input chain below)
     D2   trigger 2
     D3   trigger 3
     D6   trigger 4
@@ -17,8 +17,17 @@
     D10  mode toggle switch (INPUT_PULLUP, reads as a level)
     D4/D5 I2C to the 128x64 SSD1306 at 0x3C
 
-  Note D6/D7 are the SAMD21's UART pins, so there is no serial port on this
-  board: the firmware cannot log over USB.
+  Read from the CATs Eurosynth KiCad files (Electronics/Main), the input chain is
+  a 33k series resistor from the jack tip to the MCU pin, with a BAV99 clamp to
+  3V3/GND and a per channel diode. Those pins are all ADC inputs (D1/D2/D3/D6 are
+  PA04/PA10/PA11/PB08), so a jack can read a control voltage and not just a gate.
+  Two consequences: anything above 3V3 at the pin is clamped flat, and the board
+  carries no pull-down of its own, so with INPUT_PULLDOWN the chip's internal one
+  (20-60k, wide tolerance) both loads the incoming CV and sets the pin when
+  nothing is plugged. A CV read wants runtime calibration, not a fixed scale.
+
+  Serial is the USB CDC port and it works on this board (the upload's 1200 bps
+  touch depends on it); the SERCOM UART pins are simply unused.
 
   Audio is a TC4 timer interrupt at AUDIO_RATE. The original firmware played
   samples from a busy-wait loop, which blocked the UI completely -- that is why

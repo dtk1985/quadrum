@@ -399,9 +399,40 @@ void kit_step(int8_t dir){
   ui_dirty = true;
 }
 
+// Hold SELECT while the board powers up (that is, while the USB lead goes in) to
+// read the four input jacks as voltages instead of gates, over the USB serial
+// port at 115200. Each pin is shown twice: with the internal pull-down enabled,
+// which is the normal trigger setup and also loads an incoming control voltage,
+// and with no pull at all, which is the honest reading of what the jack carries.
+void diag_loop(){
+  Serial.begin(115200);
+  analogReadResolution(12);
+  const uint8_t pin[4] = { PIN_TRIG_0, PIN_TRIG_1, PIN_TRIG_2, PIN_TRIG_3 };
+  for (;;){
+    for (uint8_t i = 0; i < 4; i++){
+      pinMode(pin[i], INPUT_PULLDOWN);
+      delay(2);
+      const int gate = digitalRead(pin[i]);
+      const int pulled = analogRead(pin[i]);
+      pinMode(pin[i], INPUT);
+      delay(2);
+      const int floating = analogRead(pin[i]);
+      pinMode(pin[i], INPUT_PULLDOWN);
+      Serial.print("  in"); Serial.print(i + 1);
+      Serial.print(" gate=");     Serial.print(gate);
+      Serial.print(" pulled=");   Serial.print(pulled);
+      Serial.print(" floating="); Serial.print(floating);
+    }
+    Serial.print("   mode=");
+    Serial.println(digitalRead(PIN_SW_MODE) ? "hi" : "lo");
+    delay(300);
+  }
+}
+
 void setup(){
   buttons_setup();
   pinMode(PIN_SW_MODE, INPUT_PULLUP);
+  if (digitalRead(PIN_BUT_SELECT) == LOW) diag_loop();   // diagnostics, see above
 
   pinMode(PIN_TRIG_0, INPUT_PULLDOWN);
   pinMode(PIN_TRIG_1, INPUT_PULLDOWN);

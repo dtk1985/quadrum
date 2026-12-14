@@ -84,6 +84,15 @@ row 55, because the panel cutout covers the bottom of the screen. In PLAY it is
 switched off entirely, charge pump included, because that is what keeps this
 panel's OLED out of the audio; it is only redrawn when something changes.
 
+## Diagnostics
+
+Hold SELECT while the board powers up (while the USB lead goes in) and it stops
+being a drum synth and becomes a voltmeter: the four input jacks are printed over
+the USB serial port at 115200, each twice -- with the chip's internal pull-down
+enabled, and with no pull at all -- together with the state of the mode switch.
+Reset the board to leave it. Useful for checking whether a jack can carry a
+control voltage rather than a gate, since these inputs turn out to be ADC capable.
+
 ## Build and flash
 
 ```
